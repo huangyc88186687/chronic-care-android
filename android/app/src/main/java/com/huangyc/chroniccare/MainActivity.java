@@ -1,0 +1,575 @@
+package com.huangyc.chroniccare;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.os.Bundle;
+import android.os.Environment;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Spinner;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.File;
+import java.io.FileWriter;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+
+public class MainActivity extends Activity {
+    private DbHelper db;
+    private String currentType = "bp";
+    private LinearLayout[] pages = new LinearLayout[5];
+    private Button[] tabs = new Button[5];
+
+    private EditText bpSys, bpDia, bpPulse, bpNote;
+    private Spinner bpCondition;
+    private EditText glValue, glNote;
+    private Spinner glPeriod;
+    private EditText medName, medDose, medNote;
+    private EditText weightValue, weightNote;
+
+    private LinearLayout summaryBox, alertBox, historyBox, trendBox;
+    private double setSys, setDia, setGl;
+
+    private String[] TYPE_NAMES = {"血压","血糖","用药","体重"};
+
+    @Override protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        db = new DbHelper(this);
+        loadSettings();
+
+        LinearLayout root = Ui.vert(this);
+        root.setBackgroundColor(Ui.BG);
+        LinearLayout header = Ui.vert(this);
+        header.setPadding(32, 40, 32, 20);
+        TextView title = Ui.tv(this, "慢病管家", 26, Ui.TEXT);
+        title.setTypeface(null, Typeface.BOLD);
+        header.addView(title);
+        header.addView(Ui.tv(this, "血压、血糖、用药、体重——复诊时直接给医生看。", 14, Ui.MUTED));
+        root.addView(header);
+
+        LinearLayout tabBar = Ui.horiz(this);
+        tabBar.setPadding(16, 0, 16, 12);
+        String[] tabNames = {"记录","概览","历史","趋势","设置"};
+        for (int i = 0; i < 5; i++) {
+            final int idx = i;
+            Button t = Ui.btn(this, tabNames[i], i == 0);
+            t.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            t.setTextSize(12);
+            t.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { switchPage(idx); }
+            });
+            tabs[i] = t;
+            tabBar.addView(t);
+        }
+        root.addView(tabBar);
+
+        pages[0] = buildRecordPage();
+        pages[1] = buildOverviewPage();
+        pages[2] = buildHistoryPage();
+        pages[3] = buildTrendPage();
+        pages[4] = buildSettingsPage();
+        for (int i = 0; i < 5; i++) {
+            root.addView(pages[i], new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+            pages[i].setVisibility(i == 0 ? View.VISIBLE : View.GONE);
+        }
+        setContentView(root);
+        refreshAll();
+    }
+
+    private void loadSettings() {
+        setSys = db.setting("sys", 140);
+        setDia = db.setting("dia", 90);
+        setGl = db.setting("gl", 7.0);
+    }
+
+    private String nowDate() { return new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(new Date()); }
+    private String nowTime() { return new SimpleDateFormat("HH:mm", Locale.CHINA).format(new Date()); }
+
+    private void switchPage(int idx) {
+        for (int i = 0; i < 5; i++) {
+            pages[i].setVisibility(i == idx ? View.VISIBLE : View.GONE);
+            Button b = tabs[i];
+            b.setTextColor(i == idx ? Color.WHITE : Ui.TEXT);
+            android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable();
+            gd.setColor(i == idx ? Ui.PRIMARY : Color.WHITE);
+            gd.setCornerRadius(12);
+            gd.setStroke(1, i == idx ? Ui.PRIMARY : Ui.BORDER);
+            b.setBackground(gd);
+        }
+        if (idx == 1) renderOverview();
+        if (idx == 2) renderHistory();
+        if (idx == 3) renderTrend();
+        if (idx == 4) loadSettings();
+    }
+
+    private void refreshAll() {
+        renderOverview(); renderHistory(); renderTrend();
+    }
+
+    private LinearLayout buildRecordPage() {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout p = Ui.vert(this);
+        p.setPadding(24, 8, 24, 24);
+        LinearLayout card = Ui.card(this);
+        card.addView(Ui.h2(this, "记一笔"));
+        card.addView(Ui.hint(this, "选择类型，填好数字，一秒存好。数据只存本机。"));
+
+        LinearLayout typeRow = Ui.horiz(this);
+        final String[] types = {"bp","gl","med","weight"};
+        for (int i = 0; i < 4; i++) {
+            final String ty = types[i];
+            Button b = Ui.btn(this, TYPE_NAMES[i], i == 0);
+            b.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            b.setTextSize(12);
+            b.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { currentType = ty; }
+            });
+            typeRow.addView(b);
+        }
+        card.addView(typeRow);
+
+        LinearLayout bpForm = Ui.vert(this);
+        LinearLayout row1 = Ui.horiz(this);
+        bpSys = numField("收缩压 mmHg", "120", row1);
+        bpDia = numField("舒张压 mmHg", "80", row1);
+        bpForm.addView(row1);
+        LinearLayout row2 = Ui.horiz(this);
+        bpPulse = numField("脉搏", "72", row2);
+        bpCondition = spinner(new String[]{"静息","运动后","餐后","情绪激动","刚起床"}, row2);
+        bpForm.addView(row2);
+        bpNote = noteField(bpForm, "备注（选填）");
+        card.addView(bpForm);
+
+        LinearLayout glForm = Ui.vert(this);
+        LinearLayout glRow = Ui.horiz(this);
+        glValue = numField("血糖 mmol/L", "5.6", glRow);
+        glPeriod = spinner(new String[]{"空腹","餐后2小时","餐前","睡前","随机"}, glRow);
+        glForm.addView(glRow);
+        glNote = noteField(glForm, "备注（选填）");
+        card.addView(glForm);
+
+        LinearLayout medForm = Ui.vert(this);
+        LinearLayout medRow = Ui.horiz(this);
+        medName = textField("药品名称", "如：二甲双胍", medRow);
+        medDose = textField("剂量", "如：1片", medRow);
+        medForm.addView(medRow);
+        medNote = noteField(medForm, "备注（选填）");
+        card.addView(medForm);
+
+        LinearLayout wForm = Ui.vert(this);
+        LinearLayout wRow = Ui.horiz(this);
+        weightValue = numField("体重 kg", "65.5", wRow);
+        wForm.addView(wRow);
+        weightNote = noteField(wForm, "备注（选填）");
+        card.addView(wForm);
+
+        Button save = Ui.btn(this, "保存记录", true);
+        save.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { saveRecord(); }
+        });
+        card.addView(save);
+        p.addView(card);
+        sv.addView(p);
+        LinearLayout wrapper = Ui.vert(this);
+        wrapper.addView(sv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        return wrapper;
+    }
+
+    private EditText numField(String label, String hint, LinearLayout parent) {
+        LinearLayout box = Ui.vert(this);
+        box.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        box.addView(Ui.tv(this, label, 13, Ui.MUTED));
+        EditText e = new EditText(this);
+        e.setHint(hint);
+        e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        box.addView(e);
+        parent.addView(box);
+        return e;
+    }
+    private EditText textField(String label, String hint, LinearLayout parent) {
+        LinearLayout box = Ui.vert(this);
+        box.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        box.addView(Ui.tv(this, label, 13, Ui.MUTED));
+        EditText e = new EditText(this);
+        e.setHint(hint);
+        box.addView(e);
+        parent.addView(box);
+        return e;
+    }
+    private Spinner spinner(String[] items, LinearLayout parent) {
+        LinearLayout box = Ui.vert(this);
+        box.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        box.addView(Ui.tv(this, "时段/状态", 13, Ui.MUTED));
+        Spinner s = new Spinner(this);
+        ArrayAdapter<String> ad = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, items);
+        ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        s.setAdapter(ad);
+        box.addView(s);
+        parent.addView(box);
+        return s;
+    }
+    private EditText noteField(LinearLayout parent, String label) {
+        parent.addView(Ui.tv(this, label, 13, Ui.MUTED));
+        EditText e = new EditText(this);
+        e.setMinLines(2);
+        parent.addView(e);
+        return e;
+    }
+
+    private void saveRecord() {
+        DbHelper.Record r = new DbHelper.Record();
+        r.ts = System.currentTimeMillis();
+        r.date = nowDate();
+        r.time = nowTime();
+        r.type = currentType;
+        if ("bp".equals(currentType)) {
+            String a = bpSys.getText().toString(), b = bpDia.getText().toString();
+            if (a.isEmpty() || b.isEmpty()) { Toast.makeText(this,"请填高压和低压",Toast.LENGTH_SHORT).show(); return; }
+            r.v1 = Double.parseDouble(a); r.v2 = Double.parseDouble(b);
+            r.v3 = bpPulse.getText().toString().isEmpty() ? 0 : Double.parseDouble(bpPulse.getText().toString());
+            r.extra = bpCondition.getSelectedItem().toString();
+            r.note = bpNote.getText().toString().trim();
+        } else if ("gl".equals(currentType)) {
+            String a = glValue.getText().toString();
+            if (a.isEmpty()) { Toast.makeText(this,"请填血糖值",Toast.LENGTH_SHORT).show(); return; }
+            r.v1 = Double.parseDouble(a);
+            r.extra = glPeriod.getSelectedItem().toString();
+            r.note = glNote.getText().toString().trim();
+        } else if ("med".equals(currentType)) {
+            String a = medName.getText().toString().trim();
+            if (a.isEmpty()) { Toast.makeText(this,"请填药品名称",Toast.LENGTH_SHORT).show(); return; }
+            r.extra = a;
+            r.note = (medDose.getText().toString().trim() + " " + medNote.getText().toString().trim()).trim();
+        } else {
+            String a = weightValue.getText().toString();
+            if (a.isEmpty()) { Toast.makeText(this,"请填体重",Toast.LENGTH_SHORT).show(); return; }
+            r.v1 = Double.parseDouble(a);
+            r.note = weightNote.getText().toString().trim();
+        }
+        try {
+            db.insert(r);
+        } catch (NumberFormatException e) {
+            Toast.makeText(this,"请输入有效数字",Toast.LENGTH_SHORT).show(); return;
+        }
+        Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
+        bpSys.setText(""); bpDia.setText(""); bpPulse.setText(""); bpNote.setText("");
+        glValue.setText(""); glNote.setText("");
+        medName.setText(""); medDose.setText(""); medNote.setText("");
+        weightValue.setText(""); weightNote.setText("");
+        refreshAll();
+    }
+
+    private LinearLayout buildOverviewPage() {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout p = Ui.vert(this);
+        p.setPadding(24, 8, 24, 24);
+        LinearLayout card = Ui.card(this);
+        card.addView(Ui.h2(this, "最近一次记录"));
+        card.addView(Ui.hint(this, "不用翻记录，先看关键数字。"));
+        summaryBox = Ui.horiz(this);
+        card.addView(summaryBox);
+        alertBox = Ui.vert(this);
+        card.addView(alertBox);
+        p.addView(card);
+        sv.addView(p);
+        LinearLayout wrapper = Ui.vert(this);
+        wrapper.addView(sv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        return wrapper;
+    }
+
+    private void renderOverview() {
+        summaryBox.removeAllViews();
+        alertBox.removeAllViews();
+        DbHelper.Record bp = db.latest("bp"), gl = db.latest("gl"), wt = db.latest("weight");
+        summaryBox.addView(summaryCard(bp == null ? "—" : (int) bp.v1 + "/" + (int) bp.v2, "mmHg",
+                "血压 · " + (bp == null ? "无" : bp.date.substring(5)),
+                bp != null && (bp.v1 >= setSys || bp.v2 >= setDia)));
+        summaryBox.addView(summaryCard(gl == null ? "—" : String.format("%.1f", gl.v1), "mmol/L",
+                "血糖 · " + (gl == null ? "无" : gl.extra),
+                gl != null && (("空腹".equals(gl.extra) && gl.v1 >= setGl) || gl.v1 < 3.9)));
+        summaryBox.addView(summaryCard(wt == null ? "—" : String.format("%.1f", wt.v1), "kg",
+                "体重 · " + (wt == null ? "无" : wt.date.substring(5)), false));
+
+        long week = System.currentTimeMillis() - 7L * 24 * 3600 * 1000;
+        List<String> issues = new ArrayList<>();
+        for (DbHelper.Record r : db.all()) {
+            if (r.ts < week) continue;
+            if ("bp".equals(r.type) && (r.v1 >= setSys || r.v2 >= setDia))
+                issues.add(r.date.substring(5) + " 血压 " + (int) r.v1 + "/" + (int) r.v2 + " 偏高");
+            if ("gl".equals(r.type) && "空腹".equals(r.extra) && r.v1 >= setGl)
+                issues.add(r.date.substring(5) + " 空腹血糖 " + String.format("%.1f", r.v1) + " 偏高");
+            if ("gl".equals(r.type) && r.v1 < 3.9)
+                issues.add(r.date.substring(5) + " 血糖 " + String.format("%.1f", r.v1) + " 偏低");
+        }
+        int color = issues.isEmpty() ? Ui.OK : (issues.size() >= 3 ? Ui.DANGER : Color.parseColor("#D97706"));
+        StringBuilder sb = new StringBuilder();
+        if (issues.isEmpty()) sb.append(db.all().isEmpty() ? "还没有记录，去「记录」记第一笔吧。" : "近 7 天记录都在参考范围内。继续保持。");
+        else {
+            sb.append("近 7 天有 ").append(issues.size()).append(" 次异常：\n");
+            for (int i = 0; i < Math.min(5, issues.size()); i++) sb.append(issues.get(i)).append("\n");
+            sb.append("建议带记录去复诊。");
+        }
+        TextView t = Ui.tv(this, sb.toString(), 14, color);
+        t.setPadding(24, 20, 24, 20);
+        t.setBackgroundColor(color == Ui.OK ? Color.parseColor("#ECFDF5") :
+                (color == Ui.DANGER ? Color.parseColor("#FEF2F2") : Color.parseColor("#FFFBEB")));
+        alertBox.addView(t);
+    }
+
+    private LinearLayout summaryCard(String num, String unit, String cap, boolean alert) {
+        LinearLayout box = Ui.vert(this);
+        box.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        box.setBackgroundColor(Color.parseColor("#F8FAFC"));
+        box.setPadding(12, 20, 12, 20);
+        TextView n = Ui.tv(this, num, 18, alert ? Ui.DANGER : Ui.TEXT);
+        n.setGravity(android.view.Gravity.CENTER);
+        box.addView(n);
+        TextView u = Ui.tv(this, unit, 11, Ui.MUTED);
+        u.setGravity(android.view.Gravity.CENTER);
+        box.addView(u);
+        TextView c = Ui.tv(this, cap, 11, Ui.MUTED);
+        c.setGravity(android.view.Gravity.CENTER);
+        box.addView(c);
+        return box;
+    }
+
+    private LinearLayout buildHistoryPage() {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout p = Ui.vert(this);
+        p.setPadding(24, 8, 24, 24);
+        LinearLayout card = Ui.card(this);
+        card.addView(Ui.h2(this, "历史记录"));
+        card.addView(Ui.hint(this, "按日期倒序，红色标记为超出参考范围。"));
+        historyBox = Ui.vert(this);
+        card.addView(historyBox);
+        p.addView(card);
+        sv.addView(p);
+        LinearLayout wrapper = Ui.vert(this);
+        wrapper.addView(sv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        return wrapper;
+    }
+
+    private void renderHistory() {
+        historyBox.removeAllViews();
+        List<DbHelper.Record> rs = db.all();
+        if (rs.isEmpty()) {
+            historyBox.addView(Ui.tv(this, "还没有记录", 14, Ui.MUTED));
+            return;
+        }
+        for (final DbHelper.Record r : rs) {
+            LinearLayout item = Ui.horiz(this);
+            item.setPadding(0, 16, 0, 16);
+            TextView date = Ui.tv(this, r.date.substring(5) + " " + r.time, 12, Ui.MUTED);
+            date.setWidth(140);
+            item.addView(date);
+            String tag = recordTag(r);
+            boolean high = ("bp".equals(r.type) && (r.v1 >= setSys || r.v2 >= setDia)) ||
+                    ("gl".equals(r.type) && (("空腹".equals(r.extra) && r.v1 >= setGl) || r.v1 < 3.9));
+            TextView tt = Ui.tv(this, tag, 13, high ? Ui.DANGER : Ui.TEXT);
+            tt.setLayoutParams(new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            item.addView(tt);
+            Button del = Ui.btn(this, "×", false);
+            del.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    new AlertDialog.Builder(MainActivity.this).setTitle("删除记录")
+                            .setMessage("删除这条记录？")
+                            .setPositiveButton("删除", new DialogInterface.OnClickListener() {
+                                @Override public void onClick(DialogInterface d, int w) {
+                                    db.delete(r.id); refreshAll(); Toast.makeText(MainActivity.this,"已删除",Toast.LENGTH_SHORT).show();
+                                }
+                            }).setNegativeButton("取消", null).show();
+                }
+            });
+            item.addView(del);
+            historyBox.addView(item);
+            View sep = new View(this);
+            sep.setBackgroundColor(Ui.BORDER);
+            sep.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 1));
+            historyBox.addView(sep);
+        }
+    }
+
+    private String recordTag(DbHelper.Record r) {
+        if ("bp".equals(r.type)) return "血压 " + (int) r.v1 + "/" + (int) r.v2 + (r.v3 > 0 ? " 脉搏" + (int) r.v3 : "");
+        if ("gl".equals(r.type)) return "血糖 " + String.format("%.1f", r.v1) + " (" + r.extra + ")";
+        if ("med".equals(r.type)) return "💊 " + r.extra + " " + (r.note == null ? "" : r.note);
+        return "体重 " + String.format("%.1f", r.v1) + " kg";
+    }
+
+    private LinearLayout buildTrendPage() {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout p = Ui.vert(this);
+        p.setPadding(24, 8, 24, 24);
+        LinearLayout card = Ui.card(this);
+        card.addView(Ui.h2(this, "趋势分析"));
+        card.addView(Ui.hint(this, "最近 30 条记录，看数字往哪个方向走。"));
+        trendBox = Ui.vert(this);
+        card.addView(trendBox);
+        p.addView(card);
+        sv.addView(p);
+        LinearLayout wrapper = Ui.vert(this);
+        wrapper.addView(sv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        return wrapper;
+    }
+
+    private void renderTrend() {
+        trendBox.removeAllViews();
+        List<DbHelper.Record> bp = db.byType("bp", 30);
+        List<DbHelper.Record> gl = db.byType("gl", 30);
+        if (bp.isEmpty() && gl.isEmpty()) {
+            trendBox.addView(Ui.tv(this, "还没有血压或血糖数据", 14, Ui.MUTED));
+            return;
+        }
+        if (!bp.isEmpty()) {
+            trendBox.addView(Ui.tv(this, "血压趋势（最近 " + bp.size() + " 次）", 15, Ui.TEXT));
+            TrendView v1 = new TrendView(this);
+            v1.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 220));
+            List<DbHelper.Record> dia = new ArrayList<>();
+            for (DbHelper.Record r : bp) { DbHelper.Record c = new DbHelper.Record(); c.date = r.date; c.v1 = r.v2; dia.add(c); }
+            v1.setData(bp, dia, setSys, 50, 200);
+            trendBox.addView(v1);
+            TextView lg = Ui.tv(this, "● 高压   ● 低压   ··· 参考上限", 11, Ui.MUTED);
+            lg.setPadding(0, 0, 0, 24);
+            trendBox.addView(lg);
+        }
+        if (!gl.isEmpty()) {
+            trendBox.addView(Ui.tv(this, "血糖趋势（最近 " + gl.size() + " 次）", 15, Ui.TEXT));
+            TrendView v2 = new TrendView(this);
+            v2.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 220));
+            v2.setData(gl, null, setGl, 2, 16);
+            trendBox.addView(v2);
+        }
+    }
+
+    private LinearLayout buildSettingsPage() {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout p = Ui.vert(this);
+        p.setPadding(24, 8, 24, 24);
+
+        LinearLayout card = Ui.card(this);
+        card.addView(Ui.h2(this, "参考范围"));
+        card.addView(Ui.hint(this, "仅用于标记异常，不代表医学诊断标准。按医生建议调整。"));
+        final EditText sys = cfgField(card, "收缩压上限", String.valueOf((int) setSys));
+        final EditText diaF = cfgField(card, "舒张压上限", String.valueOf((int) setDia));
+        final EditText glF = cfgField(card, "空腹血糖上限", String.format("%.1f", setGl));
+        Button save = Ui.btn(this, "保存设置", false);
+        save.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                try {
+                    db.setSetting("sys", Double.parseDouble(sys.getText().toString()));
+                    db.setSetting("dia", Double.parseDouble(diaF.getText().toString()));
+                    db.setSetting("gl", Double.parseDouble(glF.getText().toString()));
+                    loadSettings(); refreshAll();
+                    Toast.makeText(MainActivity.this,"设置已保存",Toast.LENGTH_SHORT).show();
+                } catch (Exception e) { Toast.makeText(MainActivity.this,"请输入有效数字",Toast.LENGTH_SHORT).show(); }
+            }
+        });
+        card.addView(save);
+        p.addView(card);
+
+        LinearLayout card2 = Ui.card(this);
+        card2.addView(Ui.h2(this, "数据管理"));
+        LinearLayout row = Ui.horiz(this);
+        Button exp = Ui.btn(this, "导出给医生", true);
+        exp.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        exp.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { exportCsv(); }
+        });
+        Button clr = Ui.btn(this, "清空数据", false);
+        clr.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        clr.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                new AlertDialog.Builder(MainActivity.this).setTitle("清空数据")
+                        .setMessage("确定删除全部记录？不可恢复。")
+                        .setPositiveButton("确定", new DialogInterface.OnClickListener() {
+                            @Override public void onClick(DialogInterface d, int w) {
+                                db.clear(); refreshAll(); Toast.makeText(MainActivity.this,"已清空",Toast.LENGTH_SHORT).show();
+                            }
+                        }).setNegativeButton("取消", null).show();
+            }
+        });
+        row.addView(exp); row.addView(clr);
+        card2.addView(row);
+        TextView note = Ui.tv(this,
+                "数据保存在本机，不上传任何服务器。\n更换手机或卸载前请先导出。\n本工具仅用于日常记录，不提供医疗诊断建议。", 12, Ui.MUTED);
+        note.setPadding(0, 20, 0, 0);
+        card2.addView(note);
+        p.addView(card2);
+
+        sv.addView(p);
+        LinearLayout wrapper = Ui.vert(this);
+        wrapper.addView(sv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        return wrapper;
+    }
+
+    private EditText cfgField(LinearLayout parent, String label, String value) {
+        parent.addView(Ui.tv(this, label, 13, Ui.MUTED));
+        EditText e = new EditText(this);
+        e.setText(value);
+        e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        parent.addView(e);
+        return e;
+    }
+
+    private void exportCsv() {
+        StringBuilder sb = new StringBuilder("日期,时间,类型,数值,备注\n");
+        List<DbHelper.Record> rs = db.all();
+        for (int i = rs.size() - 1; i >= 0; i--) {
+            DbHelper.Record r = rs.get(i);
+            String v = ("bp".equals(r.type)) ? (int) r.v1 + "/" + (int) r.v2 :
+                    ("gl".equals(r.type)) ? String.format("%.1f", r.v1) + " " + r.extra :
+                    ("med".equals(r.type)) ? r.extra : String.format("%.1f", r.v1) + "kg";
+            String note = (r.note == null ? "" : r.note).replace(",", "，").replace("\n", " ");
+            sb.append(r.date).append(",").append(r.time).append(",")
+                    .append(typeName(r.type)).append(",").append(v).append(",").append(note).append("\n");
+        }
+        try {
+            File dir = getExternalFilesDir(null);
+            if (dir == null) dir = getFilesDir();
+            File f = new File(dir, "慢病管家记录_" + nowDate() + ".csv");
+            FileWriter fw = new FileWriter(f, false);
+            fw.write("\ufeff" + sb.toString());
+            fw.close();
+            Toast.makeText(this, "已导出：" + f.getAbsolutePath(), Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "导出失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private String typeName(String t) {
+        if ("bp".equals(t)) return "血压";
+        if ("gl".equals(t)) return "血糖";
+        if ("med".equals(t)) return "用药";
+        return "体重";
+    }
+}
