@@ -6,6 +6,12 @@
 
 **这是纯原生 Android 应用**——Java + Android 原生控件 + SQLite，没有 WebView，没有一行 HTML/JS。
 
+## 下载
+
+已构建的 APK：[Releases](https://github.com/huangyc88186687/chronic-care-android/releases/latest)
+
+也可以 clone 后自行构建，见下方「构建」。
+
 ## 功能
 
 - **快速记录**：血压（高压/低压/脉搏/状态）、血糖（数值/时段）、用药（药品/剂量）、体重
