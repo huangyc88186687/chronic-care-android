@@ -5,12 +5,13 @@ import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Environment;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
-import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -30,7 +31,10 @@ public class MainActivity extends Activity {
     private DbHelper db;
     private String currentType = "bp";
     private LinearLayout[] pages = new LinearLayout[5];
-    private Button[] tabs = new Button[5];
+    private TextView[] tabs = new TextView[5];
+    private LinearLayout[] forms = new LinearLayout[4];
+    private TextView[] typeChips = new TextView[4];
+    private GlassBackdrop backdrop;
 
     private EditText bpSys, bpDia, bpPulse, bpNote;
     private Spinner bpCondition;
@@ -49,25 +53,40 @@ public class MainActivity extends Activity {
         db = new DbHelper(this);
         loadSettings();
 
+        Ui.applySystemBars(this);
+
         LinearLayout root = Ui.vert(this);
-        root.setBackgroundColor(Ui.BG);
+        backdrop = new GlassBackdrop(this);
+        root.setBackground(backdrop);
+
         LinearLayout header = Ui.vert(this);
-        header.setPadding(32, 40, 32, 20);
-        TextView title = Ui.tv(this, "慢病管家", 26, Ui.TEXT);
-        title.setTypeface(null, Typeface.BOLD);
-        header.addView(title);
-        header.addView(Ui.tv(this, "血压、血糖、用药、体重——复诊时直接给医生看。", 14, Ui.MUTED));
+        header.setPadding(Ui.dp(this, 20), Ui.dp(this, 18), Ui.dp(this, 20), 0);
+        header.addView(Ui.pageTitle(this, "慢病管家"));
+        TextView subTitle = Ui.tv(this,
+                "血压、血糖、用药、体重——复诊时直接给医生看。", 13, Ui.MUTED);
+        subTitle.setPadding(0, Ui.dp(this, 5), 0, 0);
+        header.addView(subTitle);
         root.addView(header);
 
-        LinearLayout tabBar = Ui.horiz(this);
-        tabBar.setPadding(16, 0, 16, 12);
-        String[] tabNames = {"记录","概览","历史","趋势","设置"};
+        LinearLayout tabBar = Ui.segmentBar(this);
+        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        barLp.setMargins(Ui.dp(this, 16), Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 6));
+        tabBar.setLayoutParams(barLp);
+        String[] tabNames = {"记录", "概览", "历史", "趋势", "设置"};
         for (int i = 0; i < 5; i++) {
             final int idx = i;
-            Button t = Ui.btn(this, tabNames[i], i == 0);
-            t.setLayoutParams(new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            t.setTextSize(12);
+            TextView t = Ui.tv(this, tabNames[i], 12.5f, Ui.MUTED);
+            t.setGravity(Gravity.CENTER);
+            t.setMinHeight(Ui.dp(this, 38));
+            t.setPadding(Ui.dp(this, 2), Ui.dp(this, 10), Ui.dp(this, 2), Ui.dp(this, 10));
+            t.setClickable(true);
+            t.setFocusable(true);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+            lp.setMargins(Ui.dp(this, 2), 0, Ui.dp(this, 2), 0);
+            t.setLayoutParams(lp);
+            Ui.styleTab(this, t, i == 0);
             t.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { switchPage(idx); }
             });
@@ -102,18 +121,22 @@ public class MainActivity extends Activity {
     private void switchPage(int idx) {
         for (int i = 0; i < 5; i++) {
             pages[i].setVisibility(i == idx ? View.VISIBLE : View.GONE);
-            Button b = tabs[i];
-            b.setTextColor(i == idx ? Color.WHITE : Ui.TEXT);
-            android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable();
-            gd.setColor(i == idx ? Ui.PRIMARY : Color.WHITE);
-            gd.setCornerRadius(12);
-            gd.setStroke(1, i == idx ? Ui.PRIMARY : Ui.BORDER);
-            b.setBackground(gd);
+            Ui.styleTab(this, tabs[i], i == idx);
         }
         if (idx == 1) renderOverview();
         if (idx == 2) renderHistory();
         if (idx == 3) renderTrend();
         if (idx == 4) loadSettings();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (backdrop != null) backdrop.start();
+    }
+
+    @Override protected void onPause() {
+        super.onPause();
+        if (backdrop != null) backdrop.stop();
     }
 
     private void refreshAll() {
@@ -123,22 +146,35 @@ public class MainActivity extends Activity {
     private LinearLayout buildRecordPage() {
         ScrollView sv = new ScrollView(this);
         LinearLayout p = Ui.vert(this);
-        p.setPadding(24, 8, 24, 24);
+        p.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 16), Ui.dp(this, 24));
         LinearLayout card = Ui.card(this);
         card.addView(Ui.h2(this, "记一笔"));
         card.addView(Ui.hint(this, "选择类型，填好数字，一秒存好。数据只存本机。"));
 
-        LinearLayout typeRow = Ui.horiz(this);
-        final String[] types = {"bp","gl","med","weight"};
+        LinearLayout typeRow = Ui.segmentBar(this);
+        typeRow.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        final String[] types = {"bp", "gl", "med", "weight"};
         for (int i = 0; i < 4; i++) {
             final String ty = types[i];
-            Button b = Ui.btn(this, TYPE_NAMES[i], i == 0);
-            b.setLayoutParams(new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            b.setTextSize(12);
+            TextView b = Ui.tv(this, TYPE_NAMES[i], 13, Ui.MUTED);
+            b.setGravity(Gravity.CENTER);
+            b.setMinHeight(Ui.dp(this, 38));
+            b.setPadding(Ui.dp(this, 4), Ui.dp(this, 10), Ui.dp(this, 4), Ui.dp(this, 10));
+            b.setClickable(true);
+            b.setFocusable(true);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+            lp.setMargins(Ui.dp(this, 2), 0, Ui.dp(this, 2), 0);
+            b.setLayoutParams(lp);
+            Ui.styleSeg(this, b, i == 0);
             b.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) { currentType = ty; }
+                @Override public void onClick(View v) {
+                    currentType = ty;
+                    showForm(ty);
+                }
             });
+            typeChips[i] = b;
             typeRow.addView(b);
         }
         card.addView(typeRow);
@@ -154,6 +190,7 @@ public class MainActivity extends Activity {
         bpForm.addView(row2);
         bpNote = noteField(bpForm, "备注（选填）");
         card.addView(bpForm);
+        forms[0] = bpForm;
 
         LinearLayout glForm = Ui.vert(this);
         LinearLayout glRow = Ui.horiz(this);
@@ -162,6 +199,7 @@ public class MainActivity extends Activity {
         glForm.addView(glRow);
         glNote = noteField(glForm, "备注（选填）");
         card.addView(glForm);
+        forms[1] = glForm;
 
         LinearLayout medForm = Ui.vert(this);
         LinearLayout medRow = Ui.horiz(this);
@@ -170,6 +208,7 @@ public class MainActivity extends Activity {
         medForm.addView(medRow);
         medNote = noteField(medForm, "备注（选填）");
         card.addView(medForm);
+        forms[2] = medForm;
 
         LinearLayout wForm = Ui.vert(this);
         LinearLayout wRow = Ui.horiz(this);
@@ -177,8 +216,10 @@ public class MainActivity extends Activity {
         wForm.addView(wRow);
         weightNote = noteField(wForm, "备注（选填）");
         card.addView(wForm);
+        forms[3] = wForm;
+        showForm("bp");
 
-        Button save = Ui.btn(this, "保存记录", true);
+        TextView save = Ui.btn(this, "保存记录", true);
         save.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { saveRecord(); }
         });
@@ -196,8 +237,7 @@ public class MainActivity extends Activity {
         box.setLayoutParams(new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         box.addView(Ui.tv(this, label, 13, Ui.MUTED));
-        EditText e = new EditText(this);
-        e.setHint(hint);
+        EditText e = Ui.input(this, hint, 1);
         e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
         box.addView(e);
         parent.addView(box);
@@ -208,8 +248,7 @@ public class MainActivity extends Activity {
         box.setLayoutParams(new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         box.addView(Ui.tv(this, label, 13, Ui.MUTED));
-        EditText e = new EditText(this);
-        e.setHint(hint);
+        EditText e = Ui.input(this, hint, 1);
         box.addView(e);
         parent.addView(box);
         return e;
@@ -220,6 +259,8 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         box.addView(Ui.tv(this, "时段/状态", 13, Ui.MUTED));
         Spinner s = new Spinner(this);
+        s.setBackground(Glass.panel(this, Ui.dp(this, Ui.RADIUS_BTN)));
+        s.setPadding(Ui.dp(this, 8), 0, Ui.dp(this, 8), 0);
         ArrayAdapter<String> ad = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, items);
         ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         s.setAdapter(ad);
@@ -229,8 +270,7 @@ public class MainActivity extends Activity {
     }
     private EditText noteField(LinearLayout parent, String label) {
         parent.addView(Ui.tv(this, label, 13, Ui.MUTED));
-        EditText e = new EditText(this);
-        e.setMinLines(2);
+        EditText e = Ui.input(this, "选填", 2);
         parent.addView(e);
         return e;
     }
@@ -281,7 +321,7 @@ public class MainActivity extends Activity {
     private LinearLayout buildOverviewPage() {
         ScrollView sv = new ScrollView(this);
         LinearLayout p = Ui.vert(this);
-        p.setPadding(24, 8, 24, 24);
+        p.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 16), Ui.dp(this, 24));
         LinearLayout card = Ui.card(this);
         card.addView(Ui.h2(this, "最近一次记录"));
         card.addView(Ui.hint(this, "不用翻记录，先看关键数字。"));
@@ -329,20 +369,37 @@ public class MainActivity extends Activity {
             for (int i = 0; i < Math.min(5, issues.size()); i++) sb.append(issues.get(i)).append("\n");
             sb.append("建议带记录去复诊。");
         }
+        LinearLayout alert = Ui.horiz(this);
+        alert.setBackground(Glass.panel(this, Ui.dp(this, 16),
+                tint(0x1F, color), tint(0x0D, color)));
+        alert.setPadding(Ui.dp(this, 14), Ui.dp(this, 14), Ui.dp(this, 14), Ui.dp(this, 14));
+
+        android.view.View stripe = new android.view.View(this);
+        GradientDrawable sg = new GradientDrawable();
+        sg.setColor(color);
+        sg.setCornerRadius(Ui.dp(this, 2));
+        stripe.setBackground(sg);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                Ui.dp(this, 4), ViewGroup.LayoutParams.MATCH_PARENT);
+        slp.setMargins(0, 0, Ui.dp(this, 12), 0);
+        alert.addView(stripe, slp);
+
         TextView t = Ui.tv(this, sb.toString(), 14, color);
-        t.setPadding(24, 20, 24, 20);
-        t.setBackgroundColor(color == Ui.OK ? Color.parseColor("#ECFDF5") :
-                (color == Ui.DANGER ? Color.parseColor("#FEF2F2") : Color.parseColor("#FFFBEB")));
-        alertBox.addView(t);
+        t.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        alert.addView(t);
+        alertBox.addView(alert);
     }
 
     private LinearLayout summaryCard(String num, String unit, String cap, boolean alert) {
         LinearLayout box = Ui.vert(this);
         box.setLayoutParams(new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        box.setBackgroundColor(Color.parseColor("#F8FAFC"));
-        box.setPadding(12, 20, 12, 20);
-        TextView n = Ui.tv(this, num, 18, alert ? Ui.DANGER : Ui.TEXT);
+        box.setBackground(Glass.panel(this, Ui.dp(this, 16)));
+        box.setElevation(Ui.dp(this, 2));
+        box.setPadding(Ui.dp(this, 12), Ui.dp(this, 20), Ui.dp(this, 12), Ui.dp(this, 20));
+        TextView n = Ui.tv(this, num, 21, alert ? Ui.DANGER : Ui.TEXT);
+        n.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         n.setGravity(android.view.Gravity.CENTER);
         box.addView(n);
         TextView u = Ui.tv(this, unit, 11, Ui.MUTED);
@@ -357,7 +414,7 @@ public class MainActivity extends Activity {
     private LinearLayout buildHistoryPage() {
         ScrollView sv = new ScrollView(this);
         LinearLayout p = Ui.vert(this);
-        p.setPadding(24, 8, 24, 24);
+        p.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 16), Ui.dp(this, 24));
         LinearLayout card = Ui.card(this);
         card.addView(Ui.h2(this, "历史记录"));
         card.addView(Ui.hint(this, "按日期倒序，红色标记为超出参考范围。"));
@@ -380,9 +437,9 @@ public class MainActivity extends Activity {
         }
         for (final DbHelper.Record r : rs) {
             LinearLayout item = Ui.horiz(this);
-            item.setPadding(0, 16, 0, 16);
+            item.setPadding(0, Ui.dp(this, 16), 0, Ui.dp(this, 16));
             TextView date = Ui.tv(this, r.date.substring(5) + " " + r.time, 12, Ui.MUTED);
-            date.setWidth(140);
+            date.setWidth(Ui.dp(this, 140));
             item.addView(date);
             String tag = recordTag(r);
             boolean high = ("bp".equals(r.type) && (r.v1 >= setSys || r.v2 >= setDia)) ||
@@ -391,7 +448,7 @@ public class MainActivity extends Activity {
             tt.setLayoutParams(new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             item.addView(tt);
-            Button del = Ui.btn(this, "×", false);
+            TextView del = Ui.btn(this, "×", false);
             del.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     new AlertDialog.Builder(MainActivity.this).setTitle("删除记录")
@@ -423,7 +480,7 @@ public class MainActivity extends Activity {
     private LinearLayout buildTrendPage() {
         ScrollView sv = new ScrollView(this);
         LinearLayout p = Ui.vert(this);
-        p.setPadding(24, 8, 24, 24);
+        p.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 16), Ui.dp(this, 24));
         LinearLayout card = Ui.card(this);
         card.addView(Ui.h2(this, "趋势分析"));
         card.addView(Ui.hint(this, "最近 30 条记录，看数字往哪个方向走。"));
@@ -455,7 +512,7 @@ public class MainActivity extends Activity {
             v1.setData(bp, dia, setSys, 50, 200);
             trendBox.addView(v1);
             TextView lg = Ui.tv(this, "● 高压   ● 低压   ··· 参考上限", 11, Ui.MUTED);
-            lg.setPadding(0, 0, 0, 24);
+            lg.setPadding(0, 0, 0, Ui.dp(this, 24));
             trendBox.addView(lg);
         }
         if (!gl.isEmpty()) {
@@ -471,7 +528,7 @@ public class MainActivity extends Activity {
     private LinearLayout buildSettingsPage() {
         ScrollView sv = new ScrollView(this);
         LinearLayout p = Ui.vert(this);
-        p.setPadding(24, 8, 24, 24);
+        p.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 16), Ui.dp(this, 24));
 
         LinearLayout card = Ui.card(this);
         card.addView(Ui.h2(this, "参考范围"));
@@ -479,7 +536,7 @@ public class MainActivity extends Activity {
         final EditText sys = cfgField(card, "收缩压上限", String.valueOf((int) setSys));
         final EditText diaF = cfgField(card, "舒张压上限", String.valueOf((int) setDia));
         final EditText glF = cfgField(card, "空腹血糖上限", String.format("%.1f", setGl));
-        Button save = Ui.btn(this, "保存设置", false);
+        TextView save = Ui.btn(this, "保存设置", false);
         save.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 try {
@@ -497,13 +554,13 @@ public class MainActivity extends Activity {
         LinearLayout card2 = Ui.card(this);
         card2.addView(Ui.h2(this, "数据管理"));
         LinearLayout row = Ui.horiz(this);
-        Button exp = Ui.btn(this, "导出给医生", true);
+        TextView exp = Ui.btn(this, "导出给医生", true);
         exp.setLayoutParams(new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         exp.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { exportCsv(); }
         });
-        Button clr = Ui.btn(this, "清空数据", false);
+        TextView clr = Ui.btn(this, "清空数据", false);
         clr.setLayoutParams(new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         clr.setOnClickListener(new View.OnClickListener() {
@@ -521,7 +578,7 @@ public class MainActivity extends Activity {
         card2.addView(row);
         TextView note = Ui.tv(this,
                 "数据保存在本机，不上传任何服务器。\n更换手机或卸载前请先导出。\n本工具仅用于日常记录，不提供医疗诊断建议。", 12, Ui.MUTED);
-        note.setPadding(0, 20, 0, 0);
+        note.setPadding(0, Ui.dp(this, 20), 0, 0);
         card2.addView(note);
         p.addView(card2);
 
@@ -564,6 +621,26 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             Toast.makeText(this, "导出失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
         }
+    }
+
+    /** 按类型只显示对应表单，避免四套字段同时堆在屏幕上 */
+    private void showForm(String ty) {
+        int target = "bp".equals(ty) ? 0 : "gl".equals(ty) ? 1 : "med".equals(ty) ? 2 : 3;
+        for (int i = 0; i < 4; i++) {
+            if (forms[i] != null) forms[i].setVisibility(i == target ? View.VISIBLE : View.GONE);
+            if (typeChips[i] != null) Ui.styleSeg(this, typeChips[i], i == target);
+        }
+    }
+
+    /** 把颜色按 alpha 铺在白底上，作为玻璃染色 */
+    private static int tint(int alpha, int color) {
+        int r = (color >> 16) & 0xFF, g = (color >> 8) & 0xFF, b = color & 0xFF;
+        int bg = 0xFF;
+        float f = alpha / 255f;
+        int rr = Math.round(r * f + bg * (1 - f));
+        int gg = Math.round(g * f + bg * (1 - f));
+        int bb = Math.round(b * f + bg * (1 - f));
+        return 0xFF000000 | (rr << 16) | (gg << 8) | bb;
     }
 
     private String typeName(String t) {
