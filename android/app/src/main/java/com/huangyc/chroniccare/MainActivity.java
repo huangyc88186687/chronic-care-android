@@ -44,6 +44,7 @@ public class MainActivity extends Activity {
     private EditText weightValue, weightNote;
 
     private LinearLayout summaryBox, alertBox, historyBox, trendBox;
+    private LinearLayout bpGradeBox, metricBox, periodBox, glPeriodBox;
     private double setSys, setDia, setGl;
 
     private String[] TYPE_NAMES = {"血压","血糖","用药","体重"};
@@ -487,6 +488,34 @@ public class MainActivity extends Activity {
         trendBox = Ui.vert(this);
         card.addView(trendBox);
         p.addView(card);
+
+        LinearLayout gradeCard = Ui.card(this);
+        gradeCard.addView(Ui.h2(this, "血压分级分布"));
+        gradeCard.addView(Ui.hint(this, "按指南分级：≥140/90 为 1 级，≥160/100 为 2 级，≥180/110 为 3 级。只反映记录时的水平，不构成诊断。"));
+        bpGradeBox = Ui.vert(this);
+        gradeCard.addView(bpGradeBox);
+        p.addView(gradeCard);
+
+        LinearLayout metricCard = Ui.card(this);
+        metricCard.addView(Ui.h2(this, "关键指标"));
+        metricBox = Ui.vert(this);
+        metricCard.addView(metricBox);
+        p.addView(metricCard);
+
+        LinearLayout periodCard = Ui.card(this);
+        periodCard.addView(Ui.h2(this, "时段对比"));
+        periodCard.addView(Ui.hint(this, "按记录时刻分组。清晨血压偏高是需要告知医生的信息。"));
+        periodBox = Ui.vert(this);
+        periodCard.addView(periodBox);
+        p.addView(periodCard);
+
+        LinearLayout glCard = Ui.card(this);
+        glCard.addView(Ui.h2(this, "血糖分时段"));
+        glCard.addView(Ui.hint(this, "空腹和餐后分开看平均值，混在一起算没有意义。"));
+        glPeriodBox = Ui.vert(this);
+        glCard.addView(glPeriodBox);
+        p.addView(glCard);
+
         sv.addView(p);
         LinearLayout wrapper = Ui.vert(this);
         wrapper.addView(sv, new LinearLayout.LayoutParams(
@@ -496,8 +525,22 @@ public class MainActivity extends Activity {
 
     private void renderTrend() {
         trendBox.removeAllViews();
-        List<DbHelper.Record> bp = db.byType("bp", 30);
-        List<DbHelper.Record> gl = db.byType("gl", 30);
+        bpGradeBox.removeAllViews();
+        metricBox.removeAllViews();
+        periodBox.removeAllViews();
+        glPeriodBox.removeAllViews();
+
+        List<DbHelper.Record> bpAll = db.byType("bp", 100000);
+        List<DbHelper.Record> glAll = db.byType("gl", 100000);
+
+        renderBpGrade(bpAll);
+        renderMetrics(bpAll);
+        renderPeriods(bpAll);
+        renderGlPeriods(glAll);
+
+        // 折线只取最近 30 条，点位太密反而看不出走向
+        List<DbHelper.Record> bp = last30(bpAll);
+        List<DbHelper.Record> gl = last30(glAll);
         if (bp.isEmpty() && gl.isEmpty()) {
             trendBox.addView(Ui.tv(this, "还没有血压或血糖数据", 14, Ui.MUTED));
             return;
@@ -648,5 +691,216 @@ public class MainActivity extends Activity {
         if ("gl".equals(t)) return "血糖";
         if ("med".equals(t)) return "用药";
         return "体重";
+    }
+
+    // ---- 分析图表 ----
+
+    private static final String[] GRADE_NAMES = {"正常", "正常高值", "1 级", "2 级", "3 级"};
+    private static final int[] GRADE_COLORS = {
+            Color.parseColor("#2F9E6B"), Color.parseColor("#E0A83A"),
+            Color.parseColor("#E2833F"), Color.parseColor("#D2453F"),
+            Color.parseColor("#9E2C28")
+    };
+
+    /** 指南分级：收缩压与舒张压取更高的那一级 */
+    private static int bpGrade(double sys, double dia) {
+        if (sys >= 180 || dia >= 110) return 4;
+        if (sys >= 160 || dia >= 100) return 3;
+        if (sys >= 140 || dia >= 90) return 2;
+        if (sys >= 120 || dia >= 80) return 1;
+        return 0;
+    }
+
+    private static List<DbHelper.Record> last30(List<DbHelper.Record> all) {
+        if (all.size() <= 30) return all;
+        return all.subList(all.size() - 30, all.size());
+    }
+
+    private void renderBpGrade(List<DbHelper.Record> bpAll) {
+        if (bpAll.isEmpty()) {
+            bpGradeBox.addView(Ui.tv(this, "还没有血压记录", 13, Ui.MUTED));
+            return;
+        }
+        int total = bpAll.size();
+        int[] counts = new int[5];
+        for (DbHelper.Record r : bpAll) counts[bpGrade(r.v1, r.v2)]++;
+
+        LinearLayout row = Ui.horiz(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        DonutChartView donut = new DonutChartView(this);
+        row.addView(donut, new LinearLayout.LayoutParams(
+                Ui.dp(this, 134), Ui.dp(this, 134)));
+        donut.setData(counts, GRADE_COLORS, String.valueOf(total), "次记录");
+
+        LinearLayout legend = Ui.vert(this);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        llp.setMargins(Ui.dp(this, Ui.GAP_L), 0, 0, 0);
+        row.addView(legend, llp);
+
+        for (int i = 0; i < 5; i++) {
+            LinearLayout lr = Ui.horiz(this);
+            lr.setGravity(Gravity.CENTER_VERTICAL);
+            lr.setPadding(0, Ui.dp(this, 3), 0, Ui.dp(this, 3));
+
+            android.view.View dot = new android.view.View(this);
+            GradientDrawable dg = new GradientDrawable();
+            dg.setShape(GradientDrawable.OVAL);
+            dg.setColor(GRADE_COLORS[i]);
+            dot.setBackground(dg);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                    Ui.dp(this, 8), Ui.dp(this, 8));
+            dlp.setMargins(0, 0, Ui.dp(this, 8), 0);
+            lr.addView(dot, dlp);
+
+            TextView nm = Ui.tv(this, GRADE_NAMES[i], 12, Ui.TEXT_SUB);
+            nm.setLayoutParams(new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            lr.addView(nm);
+
+            int pct = Math.round(counts[i] * 100f / total);
+            lr.addView(Ui.tv(this, counts[i] + "次 · " + pct + "%", 11, Ui.MUTED));
+            legend.addView(lr);
+        }
+        bpGradeBox.addView(row);
+    }
+
+    private void renderMetrics(List<DbHelper.Record> bpAll) {
+        if (bpAll.isEmpty()) {
+            metricBox.addView(Ui.tv(this, "还没有血压记录", 13, Ui.MUTED));
+            return;
+        }
+        int n = bpAll.size();
+        double sumSys = 0, sumDia = 0, maxSys = 0;
+        int ok = 0;
+        for (DbHelper.Record r : bpAll) {
+            sumSys += r.v1;
+            sumDia += r.v2;
+            if (r.v1 > maxSys) maxSys = r.v1;
+            if (r.v1 < setSys && r.v2 < setDia) ok++;
+        }
+
+        LinearLayout top = Ui.horiz(this);
+        top.addView(metricCell("平均血压",
+                String.format(Locale.US, "%.0f/%.0f", sumSys / n, sumDia / n)));
+        top.addView(metricCell("达标率（<" + (int) setSys + "/" + (int) setDia + "）",
+                Math.round(ok * 100f / n) + "%"));
+        metricBox.addView(top);
+
+        LinearLayout bottom = Ui.horiz(this);
+        bottom.addView(metricCell("最高收缩压", String.format(Locale.US, "%.0f", maxSys)));
+        bottom.addView(metricCell("累计记录", n + " 次"));
+        metricBox.addView(bottom);
+    }
+
+    private LinearLayout metricCell(String label, String value) {
+        LinearLayout c = Ui.vert(this);
+        c.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        c.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 6));
+        c.addView(Ui.tv(this, label, 11, Ui.MUTED));
+        TextView v = Ui.tv(this, value, 19, Ui.TEXT);
+        v.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        v.setPadding(0, Ui.dp(this, 2), 0, 0);
+        c.addView(v);
+        return c;
+    }
+
+    private static final String[] PERIOD_NAMES = {"清晨 5–9", "日间 9–18", "夜间 18–5"};
+
+    private static int periodIndex(String time) {
+        if (time == null || time.length() < 2) return 1;
+        int h;
+        try {
+            h = Integer.parseInt(time.substring(0, 2));
+        } catch (NumberFormatException e) {
+            return 1;
+        }
+        if (h >= 5 && h < 9) return 0;
+        if (h >= 9 && h < 18) return 1;
+        return 2;
+    }
+
+    private void renderPeriods(List<DbHelper.Record> bpAll) {
+        if (bpAll.isEmpty()) {
+            periodBox.addView(Ui.tv(this, "还没有血压记录", 13, Ui.MUTED));
+            return;
+        }
+        int[] cnt = new int[3];
+        double[] sumSys = new double[3], sumDia = new double[3];
+        for (DbHelper.Record r : bpAll) {
+            int i = periodIndex(r.time);
+            cnt[i]++;
+            sumSys[i] += r.v1;
+            sumDia[i] += r.v2;
+        }
+
+        for (int i = 0; i < 3; i++) {
+            if (cnt[i] == 0) continue;
+            double avgSys = sumSys[i] / cnt[i];
+            double avgDia = sumDia[i] / cnt[i];
+
+            LinearLayout row = Ui.horiz(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, Ui.dp(this, 7), 0, Ui.dp(this, 7));
+
+            TextView name = Ui.tv(this, PERIOD_NAMES[i], 12, Ui.TEXT_SUB);
+            name.setWidth(Ui.dp(this, 78));
+            row.addView(name);
+
+            int pct = (int) Math.round((avgSys - 90) / 90.0 * 100);
+            pct = Math.max(4, Math.min(100, pct));
+            LinearLayout bar = Ui.progressBar(this, pct, avgSys >= setSys ? Ui.DANGER : Ui.OK);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                    0, Ui.dp(this, 6), 1);
+            blp.setMargins(Ui.dp(this, 4), 0, Ui.dp(this, 10), 0);
+            row.addView(bar, blp);
+
+            row.addView(Ui.tv(this, String.format(Locale.US, "%.0f/%.0f · %d次",
+                    avgSys, avgDia, cnt[i]), 11, Ui.MUTED));
+            periodBox.addView(row);
+        }
+    }
+
+    private void renderGlPeriods(List<DbHelper.Record> glAll) {
+        if (glAll.isEmpty()) {
+            glPeriodBox.addView(Ui.tv(this, "还没有血糖记录", 13, Ui.MUTED));
+            return;
+        }
+        String[] order = {"空腹", "餐后2小时", "餐前", "睡前", "随机"};
+        for (String period : order) {
+            double sum = 0, max = 0;
+            int cnt = 0;
+            for (DbHelper.Record r : glAll) {
+                if (!period.equals(r.extra)) continue;
+                sum += r.v1;
+                cnt++;
+                if (r.v1 > max) max = r.v1;
+            }
+            if (cnt == 0) continue;
+            double avg = sum / cnt;
+
+            LinearLayout row = Ui.horiz(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, Ui.dp(this, 7), 0, Ui.dp(this, 7));
+
+            TextView name = Ui.tv(this, period, 12, Ui.TEXT_SUB);
+            name.setWidth(Ui.dp(this, 78));
+            row.addView(name);
+
+            int pct = (int) Math.round((avg - 3) / 10.0 * 100);
+            pct = Math.max(4, Math.min(100, pct));
+            boolean high = "空腹".equals(period) && avg >= setGl;
+            LinearLayout bar = Ui.progressBar(this, pct, high ? Ui.DANGER : Ui.PRIMARY);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                    0, Ui.dp(this, 6), 1);
+            blp.setMargins(Ui.dp(this, 4), 0, Ui.dp(this, 10), 0);
+            row.addView(bar, blp);
+
+            row.addView(Ui.tv(this, String.format(Locale.US, "%.1f · 最高 %.1f · %d次",
+                    avg, max, cnt), 11, Ui.MUTED));
+            glPeriodBox.addView(row);
+        }
     }
 }
